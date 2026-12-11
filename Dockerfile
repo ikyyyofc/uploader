@@ -1,5 +1,5 @@
-# Base image: Node.js 22 LTS on Debian Bookworm Slim (includes Python 3.11 for Headroom AI)
-FROM node:22-bookworm-slim
+# Base image: Node.js 24 on Debian Bookworm Slim (am-render needs Node 24+; includes Python for Headroom AI)
+FROM node:24-bookworm-slim
 
 # Environment configuration for Koyeb & Headroom AI
 ENV NODE_ENV=production \
@@ -14,6 +14,7 @@ ENV NODE_ENV=production \
     DO_NOT_TRACK=1 \
     HEADROOM_BEACON=off \
     PYTHONUNBUFFERED=1 \
+    EGL_PLATFORM=surfaceless \
     PATH="/opt/headroom-venv/bin:${PATH}"
 
 # 1. Install Python 3 & create virtual environment for Headroom AI
@@ -23,6 +24,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       python3-pip \
       curl \
       ca-certificates \
+      ffmpeg \
+      libegl1 \
+      libgles2 \
+      libgl1-mesa-dri \
     && python3 -m venv /opt/headroom-venv \
     && /opt/headroom-venv/bin/pip install --no-cache-dir --upgrade pip \
     && /opt/headroom-venv/bin/pip install --no-cache-dir \
@@ -43,14 +48,14 @@ WORKDIR /usr/src/app
 
 # 3. Copy package.json and package-lock.json and install Node.js dependencies
 COPY package*.json ./
-RUN npm install --omit=dev && npm cache clean --force
+RUN npm install --omit=dev && npx am-render setup && npm cache clean --force
 
 # 4. Copy application source files
 COPY . .
 
 # 5. Ensure uploads & Headroom workspace directories are writable by any Koyeb runtime user
-RUN mkdir -p /usr/src/app/uploads /tmp/.headroom \
-    && chmod -R 777 /usr/src/app/uploads /tmp/.headroom
+RUN mkdir -p /usr/src/app/uploads /usr/src/app/am-output /tmp/.headroom \
+    && chmod -R 777 /usr/src/app/uploads /usr/src/app/am-output /tmp/.headroom
 
 # 6. Expose default Koyeb / Web Service port
 EXPOSE 7860
