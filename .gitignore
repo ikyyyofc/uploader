@@ -5,3 +5,4 @@ __pycache__/
 am-output/
 *.tgz
 .am-render-cache/
+upload-chunks/

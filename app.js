@@ -6,6 +6,7 @@ const { spawn } = require("child_process");
 const secure = require("ssl-express-www");
 const { compress: headroomCompress, HeadroomClient } = require("headroom-ai");
 const { registerAmRoutes } = require("./am-render-api");
+const { registerChunkUploadRoutes } = require("./chunk-upload");
 
 const app = express();
 const port = process.env.PORT || 7860;
@@ -272,6 +273,9 @@ app.post("/upload", (req, res) => {
     }
   });
 });
+
+// Upload per potongan tanpa batas ukuran total (/upload-chunk + /upload-complete)
+registerChunkUploadRoutes(app);
 
 // Akses uploads dengan paksa download
 app.get("/uploads/:filename", (req, res) => {
