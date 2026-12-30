@@ -35,7 +35,7 @@ const SESSION_FILE = path.join(__dirname, "undress-session.json");
 const OUTPUT_DIR = path.join(__dirname, "undress-output");
 const JOB_TTL_MS = 10 * 60 * 1000;
 const MAX_QUEUE = 4;
-const LOGIN_COOLDOWN_MS = 30 * 60 * 1000;
+
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -263,17 +263,8 @@ async function login({ log = console.log } = {}) {
   return cookie;
 }
 
-let loginCooldownUntil = 0;
 async function refreshSession(log = console.log) {
-  if (Date.now() < loginCooldownUntil) {
-    throw new Error("kredit/session habis; tunggu " + Math.ceil((loginCooldownUntil - Date.now()) / 60000) + " menit atau ganti undress-session.json");
-  }
-  try {
-    return await login({ log });
-  } catch (err) {
-    loginCooldownUntil = Date.now() + LOGIN_COOLDOWN_MS;
-    throw err;
-  }
+  return login({ log });
 }
 
 async function ensureSession(log = console.log) {
@@ -286,7 +277,8 @@ async function ensureSession(log = console.log) {
 }
 
 async function undressOnce({ imageBuffer, mime, breastSize, bodyFrame, log }) {
-  let cookie = await ensureSession(log);
+  // satu akun temp-mail baru untuk setiap request (10 kredit gratis per akun)
+  let cookie = await refreshSession(log);
   for (let attempt = 0; attempt < 2; attempt++) {
     const up = await apiCall("/api/upload-url", { cookie });
     if (up.status === 401) { cookie = await refreshSession(log); continue; }
