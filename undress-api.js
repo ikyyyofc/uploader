@@ -33,8 +33,9 @@ const MAIL = "https://tempmailbackend.projonmoit.ltd";
 const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const SESSION_FILE = path.join(__dirname, "undress-session.json");
 const OUTPUT_DIR = path.join(__dirname, "undress-output");
-const JOB_TTL_MS = 60 * 60 * 1000;
-const MAX_QUEUE = 10;
+const JOB_TTL_MS = 10 * 60 * 1000;
+const MAX_QUEUE = 4;
+const LOGIN_COOLDOWN_MS = 30 * 60 * 1000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -76,7 +77,6 @@ async function apiCall(pathname, { method = "GET", body, headers = {}, cookie } 
 let cookieCache = process.env.UNDRESS_COOKIE || null;
 
 function getCookie() {
-  if (cookieCache) return cookieCache;
   try {
     const saved = JSON.parse(fs.readFileSync(SESSION_FILE, "utf8"));
     if (saved && saved.cookie) cookieCache = saved.cookie;
@@ -263,20 +263,33 @@ async function login({ log = console.log } = {}) {
   return cookie;
 }
 
+let loginCooldownUntil = 0;
+async function refreshSession(log = console.log) {
+  if (Date.now() < loginCooldownUntil) {
+    throw new Error("kredit/session habis; tunggu " + Math.ceil((loginCooldownUntil - Date.now()) / 60000) + " menit atau ganti undress-session.json");
+  }
+  try {
+    return await login({ log });
+  } catch (err) {
+    loginCooldownUntil = Date.now() + LOGIN_COOLDOWN_MS;
+    throw err;
+  }
+}
+
 async function ensureSession(log = console.log) {
   const existing = getCookie();
   if (existing) {
     const check = await apiCall("/api/user/credits", { cookie: existing });
     if (check.status === 200) return existing;
   }
-  return login({ log });
+  return refreshSession(log);
 }
 
 async function undressOnce({ imageBuffer, mime, breastSize, bodyFrame, log }) {
   let cookie = await ensureSession(log);
   for (let attempt = 0; attempt < 2; attempt++) {
     const up = await apiCall("/api/upload-url", { cookie });
-    if (up.status === 401) { cookie = await login({ log }); continue; }
+    if (up.status === 401) { cookie = await refreshSession(log); continue; }
     if (up.status !== 200) throw new Error(`upload-url ${up.status}: ${up.text.slice(0, 200)}`);
 
     const put = await fetch(up.json.uploadUrl, {
@@ -294,7 +307,7 @@ async function undressOnce({ imageBuffer, mime, breastSize, bodyFrame, log }) {
     if (gen.status !== 200) {
       const reason = gen.json && gen.json.reason;
       if (gen.status === 401 || reason === "insufficient_credits" || reason === "unauthorized") {
-        cookie = await login({ log });
+        cookie = await refreshSession(log);
         continue;
       }
       throw new Error(`generate ${gen.status}: ${gen.text.slice(0, 200)}`);
@@ -318,6 +331,31 @@ function registerUndressRoutes(app) { console.log("[undress] DISPLAY=" + (proces
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
   const jobs = new Map();
   let queue = Promise.resolve();
+
+  const purgeJob = (id) => {
+    const job = jobs.get(id);
+    if (!job) return;
+    if (job.outputFile) {
+      try { fs.unlinkSync(job.outputFile); } catch (_) {}
+    }
+    jobs.delete(id);
+  };
+
+  // buang sisa job/output lama saat start dan tiap menit
+  try {
+    if (fs.existsSync(OUTPUT_DIR)) {
+      for (const f of fs.readdirSync(OUTPUT_DIR)) {
+        try { fs.unlinkSync(path.join(OUTPUT_DIR, f)); } catch (_) {}
+      }
+    }
+  } catch (_) {}
+  const sweep = setInterval(() => {
+    const now = Date.now();
+    for (const [id, job] of jobs) {
+      if (Number.isFinite(job.expiresAt) && now > job.expiresAt) purgeJob(id);
+    }
+  }, 60 * 1000);
+  sweep.unref();
 
   const publicJob = (job) => ({
     id: job.id,
@@ -428,17 +466,11 @@ function registerUndressRoutes(app) { console.log("[undress] DISPLAY=" + (proces
       finishedAt: null,
       outputFile: null,
       taskId: null,
+      expiresAt: Date.now() + JOB_TTL_MS,
     };
     jobs.set(job.id, job);
 
-    setTimeout(() => {
-      const stale = jobs.get(job.id);
-      if (!stale) return;
-      if (stale.outputFile && fs.existsSync(stale.outputFile)) {
-        try { fs.unlinkSync(stale.outputFile); } catch (_) {}
-      }
-      jobs.delete(job.id);
-    }, JOB_TTL_MS).unref();
+    setTimeout(() => purgeJob(job.id), JOB_TTL_MS).unref();
 
     const input = { imageBuffer, mime, breastSize, bodyFrame };
     queue = queue.then(() => runJob(job, input)).catch(() => {});
@@ -461,7 +493,9 @@ function registerUndressRoutes(app) { console.log("[undress] DISPLAY=" + (proces
     if (!job || job.status !== "success" || !job.outputFile || !fs.existsSync(job.outputFile)) {
       return res.status(404).json({ error: "Hasil belum tersedia." });
     }
-    return res.download(job.outputFile, `undress-${job.id}.png`);
+    return res.download(job.outputFile, `undress-${job.id}.png`, (err) => {
+      if (!err) purgeJob(job.id);
+    });
   });
 }
 
