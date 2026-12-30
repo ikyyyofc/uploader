@@ -95,7 +95,7 @@ function saveCookie(cookie) {
 
 async function turnstileToken() {
   const { chromium } = require("playwright");
-  const browser = await chromium.launch({ headless: false, args: ["--disable-blink-features=AutomationControlled"] });
+  if (!process.env.DISPLAY) { const { spawn } = require("child_process"); const xvfb = spawn("Xvfb", [":99", "-screen", "0", "1280x1024x24"], { stdio: "ignore", detached: true }); xvfb.unref(); process.env.DISPLAY = ":99"; } console.log("[undress] DISPLAY=" + (process.env.DISPLAY || "(unset)") + " before chromium.launch"); const browser = await chromium.launch({ headless: false, args: ["--disable-blink-features=AutomationControlled"] });
   try {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "id-ID" });
     const page = await ctx.newPage();
@@ -310,7 +310,7 @@ async function undressOnce({ imageBuffer, mime, breastSize, bodyFrame, log }) {
   throw new Error("authentication failed");
 }
 
-function registerUndressRoutes(app) {
+function registerUndressRoutes(app) { console.log("[undress] DISPLAY=" + (process.env.DISPLAY || "(unset)") + " at startup");
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
   const jobs = new Map();
   let queue = Promise.resolve();
