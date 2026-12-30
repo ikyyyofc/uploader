@@ -121,7 +121,7 @@ async function turnstileToken() {
       const tok = await page.evaluate("window.__tok");
       if (tok) return tok;
     }
-    throw new Error("turnstile token timeout (no display? run under xvfb-run -a)");
+    throw new Error("Verifikasi Cloudflare (Turnstile) gagal. Kredit habis dan akun baru tidak bisa dibuat otomatis; isi session baru atau CAPSOLVER_KEY.");
   } finally {
     await browser.close();
   }
