@@ -29,6 +29,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libgles2 \
       libgl1-mesa-dri \
       xvfb \
+      xauth \
     && python3 -m venv /opt/headroom-venv \
     && /opt/headroom-venv/bin/pip install --no-cache-dir --upgrade pip \
     && /opt/headroom-venv/bin/pip install --no-cache-dir \

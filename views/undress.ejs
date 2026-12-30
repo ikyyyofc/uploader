@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Undress API — Razdevai Clothes Remover</title>
+  <style>
+    :root { --bg:#030712; --card:rgba(17,24,39,.55); --border:rgba(255,255,255,.08); --text:#f3f4f6; --muted:#9ca3af; --accent:#e87d2f; --err:#ef4444; --ok:#10b981; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; background: radial-gradient(1200px 600px at 50% -10%, rgba(232,125,47,.18), transparent 60%), var(--bg); color: var(--text); min-height: 100vh; }
+    main { max-width: 920px; margin: 0 auto; padding: 56px 20px 80px; }
+    h1 { font-size: clamp(1.6rem, 4vw, 2.4rem); margin: 0 0 10px; letter-spacing: -.02em; }
+    p.lead { color: var(--muted); margin: 0 0 28px; line-height: 1.6; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 22px; backdrop-filter: blur(10px); }
+    .row { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 16px; }
+    label { display: block; font-size: .8rem; color: var(--muted); margin-bottom: 6px; }
+    input[type=url], input[type=file], select { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: #0b1220; color: var(--text); font: inherit; }
+    .field { flex: 1 1 200px; }
+    button { margin-top: 18px; width: 100%; padding: 13px; border: 0; border-radius: 12px; background: var(--accent); color: #1a0f04; font-weight: 700; font-size: 1rem; cursor: pointer; }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    .status { margin-top: 16px; font-size: .9rem; color: var(--muted); min-height: 20px; white-space: pre-wrap; }
+    .status.err { color: var(--err); }
+    .status.ok { color: var(--ok); }
+    .result { margin-top: 20px; display: none; }
+    .result img { width: 100%; border-radius: 14px; border: 1px solid var(--border); display: block; }
+    .result a { display: inline-block; margin-top: 12px; color: var(--accent); }
+    code { background: #0b1220; padding: 2px 6px; border-radius: 6px; color: #fdba74; }
+    .api { margin-top: 34px; font-size: .85rem; color: var(--muted); line-height: 1.8; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Undress API</h1>
+  <p class="lead">Landing page untuk endpoint <code>POST /undress</code>. Unggah gambar atau tempel URL.</p>
+
+  <div class="card">
+    <form id="f">
+      <div class="field">
+        <label for="imageUrl">URL gambar (opsional jika memilih file)</label>
+        <input id="imageUrl" name="imageUrl" type="url" placeholder="https://contoh.com/foto.jpg" />
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="file">atau unggah file</label>
+          <input id="file" name="image" type="file" accept="image/*" />
+        </div>
+        <div class="field">
+          <label for="breastSize">breastSize</label>
+          <select id="breastSize" name="breastSize">
+            <option value="auto">auto</option><option value="small">small</option><option value="medium">medium</option><option value="huge">huge</option><option value="giant">giant</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="bodyFrame">bodyFrame</label>
+          <select id="bodyFrame" name="bodyFrame">
+            <option value="auto">auto</option><option value="slim">slim</option><option value="curvy">curvy</option>
+          </select>
+        </div>
+      </div>
+      <button id="go" type="submit">Proses</button>
+    </form>
+    <div id="status" class="status"></div>
+    <div id="result" class="result">
+      <img id="resultImg" alt="Hasil" />
+      <a id="resultLink" target="_blank" rel="noreferrer">Buka / unduh hasil</a>
+    </div>
+  </div>
+
+  <div class="api">
+    <div><code>GET /undress/health</code> — status sesi</div>
+    <div><code>POST /undress</code> — buat job &middot; body JSON <code>{ image, breastSize, bodyFrame, wait }</code> atau multipart file <code>image</code></div>
+    <div><code>GET /undress/:id</code> — status job</div>
+    <div><code>GET /undress/:id/result</code> — unduh hasil</div>
+  </div>
+</main>
+
+<script>
+  const form = document.getElementById('f');
+  const statusEl = document.getElementById('status');
+  const resultEl = document.getElementById('result');
+  const resultImg = document.getElementById('resultImg');
+  const resultLink = document.getElementById('resultLink');
+  const go = document.getElementById('go');
+  const setStatus = (msg, cls = '') => { statusEl.textContent = msg; statusEl.className = 'status ' + cls; };
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    resultEl.style.display = 'none';
+    const url = document.getElementById('imageUrl').value.trim();
+    const file = document.getElementById('file').files[0];
+    if (!url && !file) return setStatus('Pilih file atau isi URL gambar dulu.', 'err');
+    go.disabled = true;
+    setStatus('Mengirim...');
+    try {
+      let res;
+      if (file) {
+        const fd = new FormData();
+        fd.append('image', file);
+        fd.append('breastSize', document.getElementById('breastSize').value);
+        fd.append('bodyFrame', document.getElementById('bodyFrame').value);
+        res = await fetch('/undress', { method: 'POST', body: fd });
+      } else {
+        res = await fetch('/undress', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            image: url,
+            breastSize: document.getElementById('breastSize').value,
+            bodyFrame: document.getElementById('bodyFrame').value,
+          }),
+        });
+      }
+      const job = await res.json();
+      if (!res.ok) throw new Error(job.error || ('HTTP ' + res.status));
+      let id = job.id;
+      setStatus('Job ' + id + ' diproses...');
+      for (let i = 0; i < 120; i++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        const st = await fetch('/undress/' + id).then((r) => r.json());
+        if (st.error) throw new Error(st.error);
+        if (st.status === 'success') {
+          setStatus('Selesai.', 'ok');
+          resultImg.src = st.resultUrl;
+          resultLink.href = st.resultUrl;
+          resultEl.style.display = 'block';
+          break;
+        }
+        if (st.status === 'failed') throw new Error(st.error || 'gagal');
+        setStatus('Job ' + id + ': ' + st.status);
+      }
+    } catch (err) {
+      setStatus('Error: ' + err.message, 'err');
+    } finally {
+      go.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>

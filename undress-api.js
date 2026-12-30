@@ -345,6 +345,10 @@ function registerUndressRoutes(app) {
     }
   }
 
+  app.get("/undress", (req, res) => {
+    res.render("undress");
+  });
+
   app.get("/undress/health", async (req, res) => {
     const cookie = getCookie();
     let sessionValid = false;
