@@ -277,8 +277,7 @@ async function ensureSession(log = console.log) {
 }
 
 async function undressOnce({ imageBuffer, mime, breastSize, bodyFrame, log }) {
-  // satu akun temp-mail baru untuk setiap request (10 kredit gratis per akun)
-  let cookie = await refreshSession(log);
+  let cookie = await ensureSession(log);
   for (let attempt = 0; attempt < 2; attempt++) {
     const up = await apiCall("/api/upload-url", { cookie });
     if (up.status === 401) { cookie = await refreshSession(log); continue; }
