@@ -72,3 +72,12 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
 
 # 8. Start Express server (auto-starts headroom_service.py in background)
 CMD ["xvfb-run", "-a", "node", "app.js"]
+
+COPY entrypoint.sh ./entrypoint.sh
+RUN chmod +x ./entrypoint.sh
+ENTRYPOINT ["bash", "./entrypoint.sh"]
+CMD ["node", "app.js"]
+
+
+
+
