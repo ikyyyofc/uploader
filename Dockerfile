@@ -3,7 +3,7 @@ FROM node:24-bookworm-slim
 
 # Environment configuration for Koyeb & Headroom AI
 ENV NODE_ENV=production \
-    PORT=7860 \
+    PORT=3000 \
     HEADROOM_PORT=8787 \
     HEADROOM_BASE_URL=http://127.0.0.1:8787 \
     HEADROOM_OFFLINE=1 \
@@ -60,7 +60,7 @@ RUN mkdir -p /usr/src/app/uploads /usr/src/app/am-output /tmp/.headroom \
     && chmod -R 777 /usr/src/app/uploads /usr/src/app/am-output /tmp/.headroom
 
 # 6. Expose default Koyeb / Web Service port
-EXPOSE 7860
+EXPOSE 3000
 
 
 
@@ -68,7 +68,7 @@ EXPOSE 7860
 RUN apt-get update && apt-get install -y --no-install-recommends xvfb xauth && command -v xvfb-run && command -v xauth && rm -rf /var/lib/apt/lists/*
 # 7. Container healthcheck for Koyeb
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD curl -fsS http://127.0.0.1:${PORT:-7860}/health || exit 1
+  CMD curl -fsS http://127.0.0.1:${PORT:-3000}/health || exit 1
 
 # 8. Start Express server (auto-starts headroom_service.py in background)
 CMD ["xvfb-run", "-a", "node", "app.js"]

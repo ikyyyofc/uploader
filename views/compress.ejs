@@ -847,7 +847,7 @@
     <!-- API Quick Reference -->
     <div class="api-docs">
       <h3><i class="fas fa-terminal"></i> Endpoint REST API (<code>POST /compress</code> &amp; <code>POST /v1/compress</code>)</h3>
-      <div class="api-pre">curl -X POST http://localhost:7860/compress \
+      <div class="api-pre">curl -X POST http://localhost:3000/compress \
   -H "Content-Type: application/json" \
   -d '{
     "model": "gpt-4o",
@@ -856,7 +856,7 @@
   }'
 
 # Atau format messages LLM standar (OpenAI / Anthropic / headroom-ai SDK):
-curl -X POST http://localhost:7860/compress \
+curl -X POST http://localhost:3000/compress \
   -H "Content-Type: application/json" \
   -d '{
     "model": "gpt-4o",

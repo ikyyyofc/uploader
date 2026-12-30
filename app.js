@@ -10,7 +10,7 @@ const { registerChunkUploadRoutes } = require("./chunk-upload");
 const { registerUndressRoutes } = require("./undress-api");
 
 const app = express();
-const port = process.env.PORT || 7860;
+const port = process.env.PORT || 3000;
 const HEADROOM_PORT = process.env.HEADROOM_PORT || 8787;
 const HEADROOM_BASE_URL = process.env.HEADROOM_BASE_URL || `http://127.0.0.1:${HEADROOM_PORT}`;
 
