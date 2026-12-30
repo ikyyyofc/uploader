@@ -6,3 +6,5 @@ am-output/
 *.tgz
 .am-render-cache/
 upload-chunks/
+undress-session.json
+undress-output/

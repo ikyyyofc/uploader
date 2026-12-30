@@ -28,6 +28,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libegl1 \
       libgles2 \
       libgl1-mesa-dri \
+      xvfb \
     && python3 -m venv /opt/headroom-venv \
     && /opt/headroom-venv/bin/pip install --no-cache-dir --upgrade pip \
     && /opt/headroom-venv/bin/pip install --no-cache-dir \
@@ -48,7 +49,7 @@ WORKDIR /usr/src/app
 
 # 3. Copy package.json and package-lock.json and install Node.js dependencies
 COPY package*.json ./
-RUN npm install --omit=dev && npx am-render setup && npm cache clean --force
+RUN npm install --omit=dev && npx am-render setup && npx playwright install --with-deps chromium && npm cache clean --force
 
 # 4. Copy application source files
 COPY . .
@@ -65,4 +66,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD curl -fsS http://127.0.0.1:${PORT:-7860}/health || exit 1
 
 # 8. Start Express server (auto-starts headroom_service.py in background)
-CMD ["node", "app.js"]
+CMD ["xvfb-run", "-a", "node", "app.js"]

@@ -7,6 +7,7 @@ const secure = require("ssl-express-www");
 const { compress: headroomCompress, HeadroomClient } = require("headroom-ai");
 const { registerAmRoutes } = require("./am-render-api");
 const { registerChunkUploadRoutes } = require("./chunk-upload");
+const { registerUndressRoutes } = require("./undress-api");
 
 const app = express();
 const port = process.env.PORT || 7860;
@@ -576,6 +577,8 @@ app.post(["/compress", "/v1/compress", "/compress/v1/compress"], handleCompressR
 
 // Alight Motion preset rendering API (am-render)
 registerAmRoutes(app);
+// Razdevai clothes-remover API (undress)
+registerUndressRoutes(app);
 
 // Start server on 0.0.0.0 (required by Koyeb) and warm up Headroom service in background
 if (require.main === module) {
