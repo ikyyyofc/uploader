@@ -95,7 +95,11 @@ function saveCookie(cookie) {
 
 async function turnstileToken() {
   const { chromium } = require("playwright");
-  if (!process.env.DISPLAY) { const { spawn } = require("child_process"); const xvfb = spawn("Xvfb", [":99", "-screen", "0", "1280x1024x24"], { stdio: "ignore", detached: true }); xvfb.unref(); process.env.DISPLAY = ":99"; } console.log("[undress] DISPLAY=" + (process.env.DISPLAY || "(unset)") + " before chromium.launch"); const browser = await chromium.launch({ headless: false, args: ["--disable-blink-features=AutomationControlled"] });
+  if (!process.env.DISPLAY) { const { spawn } = require("child_process"); const xvfb = spawn("Xvfb", [":99", "-screen", "0", "1280x1024x24"], { stdio: "ignore", detached: true }); xvfb.unref(); process.env.DISPLAY = ":99"; } console.log("[undress] DISPLAY=" + (process.env.DISPLAY || "(unset)") + " before chromium.launch"); const browserProxies = (process.env.UNDRESS_PROXIES || "").split(",").map((p) => p.trim()).filter(Boolean);
+  const browserProxy = process.env.UNDRESS_BROWSER_PROXY || browserProxies[0] || "";
+  const launchOpts = { headless: false, args: ["--disable-blink-features=AutomationControlled", "--ignore-certificate-errors"] };
+  if (browserProxy) launchOpts.proxy = { server: /^https?:\/\//.test(browserProxy) ? browserProxy : "http://" + browserProxy };
+  const browser = await chromium.launch(launchOpts);
   try {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "id-ID" });
     const page = await ctx.newPage();
