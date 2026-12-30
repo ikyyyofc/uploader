@@ -301,6 +301,13 @@ async function undressOnce({ imageBuffer, mime, breastSize, bodyFrame, log }) {
         cookie = await refreshSession(log);
         continue;
       }
+      const reasonMessages = {
+        minor_detected: "Gambar ditolak moderasi: terdeteksi wajah anak di bawah umur (minor_detected).",
+        invalid_combination: "Kombinasi breastSize/bodyFrame tidak valid.",
+        image_url_invalid: "URL gambar tidak valid.",
+        unsupported_image_format: "Format gambar tidak didukung.",
+      };
+      if (reason && reasonMessages[reason]) throw new Error(reasonMessages[reason]);
       throw new Error(`generate ${gen.status}: ${gen.text.slice(0, 200)}`);
     }
 
