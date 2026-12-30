@@ -62,6 +62,10 @@ RUN mkdir -p /usr/src/app/uploads /usr/src/app/am-output /tmp/.headroom \
 # 6. Expose default Koyeb / Web Service port
 EXPOSE 7860
 
+
+
+# 7b. Re-assert Xvfb runtime deps in the final image (guards against a stale apt layer cache; xvfb-run requires xauth)
+RUN apt-get update && apt-get install -y --no-install-recommends xvfb xauth && command -v xvfb-run && command -v xauth && rm -rf /var/lib/apt/lists/*
 # 7. Container healthcheck for Koyeb
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD curl -fsS http://127.0.0.1:${PORT:-7860}/health || exit 1
