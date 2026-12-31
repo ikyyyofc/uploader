@@ -5,5 +5,13 @@ npm-debug.log
 __pycache__
 *.pyc
 .env
+supplier.env
 uploads/*
 !uploads/.gitkeep
+undress-session.json
+undress-accounts.json
+undress-accounts.json.tmp
+undress-inbox/
+undress-output/
+supplier-outbox/
+*.log

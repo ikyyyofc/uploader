@@ -7,4 +7,7 @@ am-output/
 .am-render-cache/
 upload-chunks/
 undress-session.json
+undress-accounts.json
+undress-accounts.json.tmp
+undress-inbox/
 undress-output/

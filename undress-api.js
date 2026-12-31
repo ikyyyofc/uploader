@@ -33,8 +33,13 @@ const MAIL = "https://tempmailbackend.projonmoit.ltd";
 const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const SESSION_FILE = path.join(__dirname, "undress-session.json");
 const OUTPUT_DIR = path.join(__dirname, "undress-output");
+const ACCOUNT_FILE = path.join(__dirname, "undress-accounts.json");
+const INBOX_DIR = path.join(__dirname, "undress-inbox");
 const JOB_TTL_MS = 10 * 60 * 1000;
 const MAX_QUEUE = 4;
+const ACCOUNT_POOL_MAX = Math.max(1, Number(process.env.UNDRESS_ACCOUNT_POOL_MAX || 100));
+const SUPPLY_WAIT_MS = Math.max(0, Number(process.env.UNDRESS_SUPPLY_WAIT_MS || 0));
+const PUSH_TOKEN = process.env.UNDRESS_PUSH_TOKEN || "";
 
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -93,11 +98,97 @@ function saveCookie(cookie) {
   }
 }
 
+function writeJsonAtomic(file, value) {
+  const tmp = file + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(value));
+  fs.renameSync(tmp, file);
+}
+
+function loadAccounts() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(ACCOUNT_FILE, "utf8"));
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((a) => a && typeof a.cookie === "string" && a.cookie.includes("session_token"));
+  } catch (_) {
+    return [];
+  }
+}
+
+function saveAccounts(accounts) {
+  try {
+    writeJsonAtomic(ACCOUNT_FILE, accounts);
+  } catch (err) {
+    console.error("[undress] failed to persist account pool:", err.message);
+  }
+}
+
+function addAccounts(input) {
+  const items = Array.isArray(input) ? input : [input];
+  const accounts = loadAccounts();
+  const seen = new Set(accounts.map((a) => a.cookie));
+  let added = 0;
+  let skipped = 0;
+  for (const item of items) {
+    const cookie = typeof item === "string" ? item : item && item.cookie;
+    const email = item && typeof item === "object" ? item.email || null : null;
+    if (typeof cookie !== "string" || !cookie.includes("session_token")) { skipped++; continue; }
+    if (accounts.length >= ACCOUNT_POOL_MAX || seen.has(cookie)) { skipped++; continue; }
+    seen.add(cookie);
+    accounts.push({ cookie, email, addedAt: new Date().toISOString() });
+    added++;
+  }
+  if (added) saveAccounts(accounts);
+  return { added, skipped, total: accounts.length };
+}
+
+function popAccount() {
+  const accounts = loadAccounts();
+  if (!accounts.length) return null;
+  const account = accounts.shift();
+  saveAccounts(accounts);
+  return account;
+}
+
+function ingestInbox() {
+  let names;
+  try {
+    names = fs.readdirSync(INBOX_DIR).filter((n) => n.endsWith(".json"));
+  } catch (_) {
+    return 0;
+  }
+  let added = 0;
+  for (const name of names) {
+    const file = path.join(INBOX_DIR, name);
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+      const payload = Array.isArray(parsed) ? parsed : parsed.accounts || parsed;
+      added += addAccounts(payload).added;
+      fs.unlinkSync(file);
+    } catch (err) {
+      console.error("[undress] inbox skip", name, err.message);
+      try { fs.renameSync(file, file + ".bad"); } catch (_) {}
+    }
+  }
+  return added;
+}
+
+async function waitForAccount(log) {
+  const deadline = Date.now() + SUPPLY_WAIT_MS;
+  do {
+    ingestInbox();
+    const account = popAccount();
+    if (account) return account;
+    if (Date.now() >= deadline) break;
+    await sleep(1000);
+  } while (Date.now() < deadline);
+  return null;
+}
+
 async function turnstileToken() {
   const { chromium } = require("playwright");
   if (!process.env.DISPLAY) { const { spawn } = require("child_process"); const xvfb = spawn("Xvfb", [":99", "-screen", "0", "1280x1024x24"], { stdio: "ignore", detached: true }); xvfb.unref(); process.env.DISPLAY = ":99"; } console.log("[undress] DISPLAY=" + (process.env.DISPLAY || "(unset)") + " before chromium.launch"); const browserProxies = (process.env.UNDRESS_PROXIES || "").split(",").map((p) => p.trim()).filter(Boolean);
   const browserProxy = process.env.UNDRESS_BROWSER_PROXY || browserProxies[0] || "";
-  const launchOpts = { headless: false, args: ["--disable-blink-features=AutomationControlled", "--ignore-certificate-errors"] };
+  const launchOpts = { headless: false, args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-blink-features=AutomationControlled", "--ignore-certificate-errors"] };
   if (browserProxy) launchOpts.proxy = { server: /^https?:\/\//.test(browserProxy) ? browserProxy : "http://" + browserProxy };
   const browser = await chromium.launch(launchOpts);
   try {
@@ -264,14 +355,32 @@ async function login({ log = console.log } = {}) {
 }
 
 async function refreshSession(log = console.log) {
-  return login({ log });
+  ingestInbox();
+  let account = popAccount();
+  if (!account && PUSH_TOKEN && SUPPLY_WAIT_MS > 0) {
+    log("[undress] pool kosong, menunggu akun dari supplier...");
+    account = await waitForAccount(log);
+  }
+  if (account) {
+    saveCookie(account.cookie);
+    log("[undress] memakai akun supplier", account.email || "");
+    return account.cookie;
+  }
+  if (process.env.CAPSOLVER_KEY || process.env.UNDRESS_LOCAL_LOGIN !== "0") {
+    return login({ log });
+  }
+  throw new Error("Tidak ada akun di pool supplier. Isi CAPSOLVER_KEY atau UNDRESS_COOKIE, atau push akun ke /undress/accounts.");
 }
 
 async function ensureSession(log = console.log) {
   const existing = getCookie();
   if (existing) {
     const check = await apiCall("/api/user/credits", { cookie: existing });
-    if (check.status === 200) return existing;
+    if (check.status === 200) {
+      const credits = check.json && check.json.credits;
+      if (credits === undefined || credits === null || Number(credits) > 0) return existing;
+      log("[undress] sesi lama kredit 0, ambil akun baru");
+    }
   }
   return refreshSession(log);
 }
@@ -329,6 +438,38 @@ function registerUndressRoutes(app) { console.log("[undress] DISPLAY=" + (proces
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
   const jobs = new Map();
   let queue = Promise.resolve();
+  try { fs.mkdirSync(INBOX_DIR, { recursive: true }); } catch (_) {}
+
+  const checkPushAuth = (req, res) => {
+    if (!PUSH_TOKEN) {
+      res.status(503).json({ error: "UNDRESS_PUSH_TOKEN belum diset di server." });
+      return false;
+    }
+    let token = req.get("x-push-token") || "";
+    if (!token) token = (req.get("authorization") || "").replace(/^Bearer\s+/i, "");
+    const a = Buffer.from(token);
+    const b = Buffer.from(PUSH_TOKEN);
+    if (!token || a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      res.status(401).json({ error: "Push token salah." });
+      return false;
+    }
+    return true;
+  };
+
+  app.post("/undress/accounts", (req, res) => {
+    if (!checkPushAuth(req, res)) return;
+    const body = req.body;
+    const payload = Array.isArray(body) ? body : (body && body.accounts ? body.accounts : body);
+    const result = addAccounts(payload);
+    console.log("[undress] account push", { added: result.added, skipped: result.skipped, total: result.total });
+    return res.json({ ok: true, ...result, pool: result.total, max: ACCOUNT_POOL_MAX });
+  });
+
+  app.get("/undress/accounts/status", (req, res) => {
+    if (!checkPushAuth(req, res)) return;
+    ingestInbox();
+    return res.json({ ok: true, pool: loadAccounts().length, max: ACCOUNT_POOL_MAX, waitingMs: SUPPLY_WAIT_MS });
+  });
 
   const purgeJob = (id) => {
     const job = jobs.get(id);
@@ -390,6 +531,7 @@ function registerUndressRoutes(app) { console.log("[undress] DISPLAY=" + (proces
   });
 
   app.get("/undress/health", async (req, res) => {
+    ingestInbox();
     const cookie = getCookie();
     let sessionValid = false;
     let credits = null;
@@ -399,16 +541,25 @@ function registerUndressRoutes(app) { console.log("[undress] DISPLAY=" + (proces
       credits = check && check.json ? check.json.credits : null;
     }
     const queued = [...jobs.values()].filter((j) => j.status === "queued" || j.status === "running").length;
+    const pool = loadAccounts().length;
+    const creditsNumber = credits === null || credits === undefined ? null : Number(credits);
+    const sessionUsable = sessionValid && (creditsNumber === null || creditsNumber > 0);
+    const healthy = sessionUsable || pool > 0;
     let hasPlaywright = false;
     try { require.resolve("playwright"); hasPlaywright = true; } catch (_) {}
-    res.status(sessionValid ? 200 : 503).json({
+    res.status(healthy ? 200 : 503).json({
       service: "undress",
-      status: sessionValid ? "healthy" : "no-session",
+      status: healthy ? "healthy" : (sessionValid ? "no-credits" : "waiting-supply"),
       hasSession: !!cookie,
       sessionValid,
       credits,
       queuedJobs: queued,
-      autoLogin: { captcha: process.env.CAPSOLVER_KEY ? "capsolver" : null, playwright: hasPlaywright },
+      accounts: { pool, max: ACCOUNT_POOL_MAX, waitingMs: SUPPLY_WAIT_MS, pushTokenConfigured: !!PUSH_TOKEN },
+      autoLogin: {
+        captcha: process.env.CAPSOLVER_KEY ? "capsolver" : null,
+        playwright: hasPlaywright,
+        localFallback: process.env.UNDRESS_LOCAL_LOGIN === "1",
+      },
     });
   });
 
