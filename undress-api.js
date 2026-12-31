@@ -188,6 +188,7 @@ async function waitForAccount(log) {
 const TURNSTILE_HTML = '<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>undress</title><style>html,body{margin:0;background:#111}</style><script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"></script></head><body><div id="tsbox" style="width:300px;height:65px;margin:20px"></div></body></html>';
 
 let chromiumLauncher = null;
+let xvfbProc = null;
 function getChromium() {
   if (chromiumLauncher) return chromiumLauncher;
   if (process.env.UNDRESS_STEALTH !== "0") {
@@ -205,18 +206,30 @@ function getChromium() {
 
 async function ensureDisplay() {
   const display = process.env.DISPLAY || ":99";
-  process.env.DISPLAY = display;
+  process.env.DISPLAY = process.env.DISPLAY || display;
   if (!/^:\d+/.test(display)) return;
   const socket = "/tmp/.X11-unix/X" + display.slice(1).split(".")[0];
   if (fs.existsSync(socket)) return;
   try {
     const xvfb = spawn("Xvfb", [display, "-screen", "0", "1024x768x24", "-ac", "-nolisten", "tcp"], { stdio: "ignore", detached: true });
+    xvfbProc = xvfb;
     xvfb.unref();
   } catch (_) {}
   for (let i = 0; i < 50; i++) {
     if (fs.existsSync(socket)) return;
     await sleep(100);
   }
+}
+
+function stopXvfb() {
+  if (!xvfbProc) return;
+  try { xvfbProc.kill("SIGTERM"); } catch (_) {}
+  xvfbProc = null;
+}
+
+async function closeBrowserSafely(browser) {
+  if (!browser) return;
+  await Promise.race([browser.close().catch(() => {}), sleep(3000)]);
 }
 
 async function launchTurnstileBrowser(proxy) {
@@ -246,34 +259,47 @@ async function launchTurnstileBrowser(proxy) {
     "--renderer-process-limit=1",
     "--window-size=1024,768",
   ];
-  const attempts = [{ name: "normal", args: baseArgs }];
-  if (process.env.UNDRESS_BROWSER_SINGLE_PROCESS !== "0") {
-    attempts.push({ name: "low-memory", args: [...baseArgs, "--single-process", "--no-zygote"] });
+  // Never use --single-process: Chromium's V8 CodeRange reservation fails in that mode
+  // inside small containers ("V8 process OOM (Failed to reserve virtual memory for CodeRange)").
+  const attempts = [];
+  if (process.env.UNDRESS_BROWSER_MODE !== "headless") {
+    attempts.push({ name: "headed", headless: false, args: baseArgs });
   }
-  let lastError = null;
+  if (process.env.UNDRESS_BROWSER_HEADLESS !== "0") {
+    attempts.push({ name: "headless", headless: true, channel: "chromium", args: baseArgs });
+    attempts.push({ name: "headless-shell", headless: true, args: baseArgs });
+  }
+  if (!attempts.length) attempts.push({ name: "headed", headless: false, args: baseArgs });
+  const errors = [];
   for (const attempt of attempts) {
     let browser = null;
     try {
-      const launchOpts = { headless: false, args: attempt.args };
+      if (!attempt.headless) await ensureDisplay();
+      const launchOpts = { headless: attempt.headless, args: attempt.args };
+      if (attempt.channel) launchOpts.channel = attempt.channel;
       if (proxy) launchOpts.proxy = { server: /^https?:\/\//.test(proxy) ? proxy : "http://" + proxy };
       browser = await chromium.launch(launchOpts);
-      const context = await browser.newContext({
+      const version = browser.version();
+      const contextOpts = {
         viewport: { width: 1024, height: 768 },
         locale: "id-ID",
         timezoneId: "Asia/Jakarta",
         ignoreHTTPSErrors: true,
-      });
+      };
+      if (attempt.headless) contextOpts.userAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + version + " Safari/537.36";
+      const context = await browser.newContext(contextOpts);
       const page = await context.newPage();
+      console.log("[undress] browser mode:", attempt.name, "version:", version);
       return { browser, page };
     } catch (err) {
-      lastError = err;
-      try { if (browser) await browser.close(); } catch (_) {}
       const message = String(err && err.message || err);
-      console.error("[undress] browser " + attempt.name + " gagal: " + message.slice(0, 240));
-      if (!/Target crashed|crashed|out of memory|OOM|SIGKILL|SIGSEGV|Failed to launch/i.test(message)) throw err;
+      errors.push(attempt.name + ": " + message.split("\n")[0].slice(0, 180));
+      console.error("[undress] browser " + attempt.name + " gagal:", err);
+      await closeBrowserSafely(browser);
     }
   }
-  throw lastError;
+  const detail = errors.join("; ");
+  throw new Error("Browser gagal start (" + detail + ") — biasanya RAM instance Koyeb terlalu kecil; coba minimal 512MB–1GB atau set CAPSOLVER_KEY.");
 }
 
 async function clickTurnstile(page) {
@@ -301,7 +327,6 @@ async function turnstileToken() {
   const clickEveryMs = Math.max(3000, Number(process.env.UNDRESS_TURNSTILE_CLICK_INTERVAL_MS || 10000));
   const browserProxies = (process.env.UNDRESS_PROXIES || "").split(",").map((p) => p.trim()).filter(Boolean);
   const browserProxy = process.env.UNDRESS_BROWSER_PROXY || browserProxies[0] || "";
-  await ensureDisplay();
   console.log("[undress] DISPLAY=" + (process.env.DISPLAY || "(unset)") + " before browser launch");
 
   const { browser, page } = await launchTurnstileBrowser(browserProxy);
@@ -377,7 +402,7 @@ async function turnstileToken() {
     }
     throw err;
   } finally {
-    await browser.close().catch(() => {});
+    await closeBrowserSafely(browser);
   }
 }
 
