@@ -185,24 +185,7 @@ async function waitForAccount(log) {
   return null;
 }
 
-const TURNSTILE_HTML = '<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>undress</title><style>html,body{margin:0;background:#111}</style><script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"></script></head><body><div id="tsbox" style="width:300px;height:65px;margin:20px"></div></body></html>';
-
-let chromiumLauncher = null;
 let xvfbProc = null;
-function getChromium() {
-  if (chromiumLauncher) return chromiumLauncher;
-  if (process.env.UNDRESS_STEALTH !== "0") {
-    try {
-      const extra = require("playwright-extra");
-      const stealth = require("puppeteer-extra-plugin-stealth")();
-      extra.chromium.use(stealth);
-      chromiumLauncher = extra.chromium;
-      return chromiumLauncher;
-    } catch (_) {}
-  }
-  chromiumLauncher = require("playwright").chromium;
-  return chromiumLauncher;
-}
 
 async function ensureDisplay() {
   if (process.env.UNDRESS_NO_XVFB === "1") return;
@@ -210,37 +193,52 @@ async function ensureDisplay() {
   process.env.DISPLAY = process.env.DISPLAY || display;
   if (!/^:\d+/.test(display)) return;
   const socket = "/tmp/.X11-unix/X" + display.slice(1).split(".")[0];
-  if (fs.existsSync(socket)) return;
+  const lock = "/tmp/.X" + display.slice(1).split(".")[0] + "-lock";
+  if (xvfbProc && xvfbProc.exitCode === null && fs.existsSync(socket) && (await xServerAlive(display))) return;
+  if (fs.existsSync(socket)) {
+    if (await xServerAlive(display)) return;
+    try { fs.unlinkSync(socket); } catch (_) {}
+  }
+  try { if (fs.existsSync(lock)) fs.unlinkSync(lock); } catch (_) {}
   try {
-    const xvfb = spawn("Xvfb", [display, "-screen", "0", "1024x768x24", "-ac", "-nolisten", "tcp"], { stdio: "ignore", detached: true });
-    xvfbProc = xvfb;
-    xvfb.unref();
+    xvfbProc = spawn("Xvfb", [display, "-screen", "0", "1280x1024x24", "-ac", "-nolisten", "tcp"], { stdio: "ignore", detached: true });
+    xvfbProc.unref();
   } catch (_) {}
   for (let i = 0; i < 50; i++) {
-    if (fs.existsSync(socket)) return;
+    if (fs.existsSync(socket) && (await xServerAlive(display))) return;
     await sleep(100);
   }
 }
 
-function stopXvfb() {
-  if (!xvfbProc) return;
-  try { xvfbProc.kill("SIGTERM"); } catch (_) {}
-  xvfbProc = null;
+async function xServerAvailable(display) {
+  if (!display || !/^:\d+/.test(display)) return false;
+  return xServerAlive(display);
 }
 
-function buildBrowserAttempts() {
-  const attempts = [];
-  if (process.env.UNDRESS_BROWSER_MODE === "headless") {
-    attempts.push({ name: "headless-shell", headless: true, args: [] });
-    attempts.push({ name: "headless", headless: true, channel: "chromium" });
-    return attempts;
-  }
-  attempts.push({ name: "headed", headless: false });
-  if (process.env.UNDRESS_BROWSER_HEADLESS !== "0") {
-    attempts.push({ name: "headless-shell", headless: true });
-    attempts.push({ name: "headless", headless: true, channel: "chromium" });
-  }
-  return attempts;
+function xServerAlive(display) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (value) => { if (!settled) { settled = true; resolve(value); } };
+    try {
+      const child = spawn("xdpyinfo", ["-display", display], { stdio: "ignore" });
+      child.on("error", () => done(socketConnectable(display)));
+      child.on("exit", (code) => done(code === 0));
+    } catch (_) {
+      done(socketConnectable(display));
+    }
+    setTimeout(() => done(false), 4000);
+  });
+}
+
+function socketConnectable(display) {
+  return new Promise((resolve) => {
+    const socketPath = "/tmp/.X11-unix/X" + display.slice(1).split(".")[0];
+    const conn = net.connect(socketPath);
+    const done = (value) => { try { conn.destroy(); } catch (_) {} resolve(value); };
+    conn.on("connect", () => done(true));
+    conn.on("error", () => done(false));
+    setTimeout(() => done(false), 2000);
+  });
 }
 
 async function closeBrowserSafely(browser) {
@@ -248,68 +246,19 @@ async function closeBrowserSafely(browser) {
   await Promise.race([browser.close().catch(() => {}), sleep(3000)]);
 }
 
-async function launchTurnstileBrowser(proxy) {
-  const chromium = getChromium();
-  const baseArgs = [
-    "--no-sandbox",
-    "--disable-setuid-sandbox",
-    "--disable-dev-shm-usage",
-    "--disable-gpu",
-    "--disable-breakpad",
-    "--disable-crash-reporter",
-    "--disable-background-networking",
-    "--disable-background-timer-throttling",
-    "--disable-backgrounding-occluded-windows",
-    "--disable-default-apps",
-    "--disable-extensions",
-    "--disable-sync",
-    "--disable-translate",
-    "--disable-component-update",
-    "--disable-features=Translate,BackForwardCache,AcceptCHFrame,MediaRouter,OptimizationHints,CalculateNativeWinOcclusion",
-    "--disable-blink-features=AutomationControlled",
-    "--ignore-certificate-errors",
-    "--metrics-recording-only",
-    "--mute-audio",
-    "--no-default-browser-check",
-    "--no-first-run",
-    "--renderer-process-limit=1",
-    "--window-size=1024,768",
-  ];
-  // Never use --single-process: Chromium's V8 CodeRange reservation fails in that mode
-  // inside small containers ("V8 process OOM (Failed to reserve virtual memory for CodeRange)").
-  const attempts = buildBrowserAttempts();
-  const errors = [];
-  for (const attempt of attempts) {
-    let browser = null;
-    try {
-      if (!attempt.headless) await ensureDisplay();
-      const args = attempt.args && attempt.args.length ? attempt.args : baseArgs;
-      const launchOpts = { headless: attempt.headless, args };
-      if (attempt.channel) launchOpts.channel = attempt.channel;
-      if (proxy) launchOpts.proxy = { server: /^https?:\/\//.test(proxy) ? proxy : "http://" + proxy };
-      browser = await chromium.launch(launchOpts);
-      const version = browser.version();
-      const contextOpts = {
-        viewport: { width: 1024, height: 768 },
-        locale: "id-ID",
-        timezoneId: "Asia/Jakarta",
-        ignoreHTTPSErrors: true,
-      };
-      if (attempt.headless) contextOpts.userAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + version + " Safari/537.36";
-      const context = await browser.newContext(contextOpts);
-      const page = await context.newPage();
-      console.log("[undress] browser mode:", attempt.name, "version:", version);
-      return { browser, page };
-    } catch (err) {
-      const message = String(err && err.message || err);
-      errors.push(attempt.name + ": " + message.split("\n")[0].slice(0, 180));
-      console.error("[undress] browser " + attempt.name + " gagal:", err);
-      await closeBrowserSafely(browser);
+function browserArgs() {
+  const args = ["--disable-blink-features=AutomationControlled", "--ignore-certificate-errors", "--no-sandbox", "--disable-dev-shm-usage"];
+  if (process.env.UNDRESS_BROWSER_ARGS) {
+    for (const extra of process.env.UNDRESS_BROWSER_ARGS.split(" ")) {
+      if (extra.trim()) args.push(extra.trim());
     }
   }
-  const detail = errors.join("; ");
-  throw new Error("Browser gagal start (" + detail + ") — set CAPSOLVER_KEY sebagai fallback, atau tambah RAM/disk instance.");
+  const brun = process.env.UNDRESS_BRUNHILD_IP;
+  if (brun) args.push("--host-resolver-rules=MAP brunhild.challenges.cloudflare.com " + brun);
+  return args;
 }
+
+const TURNSTILE_HTML = '<!doctype html><html lang="id"><head><meta charset="utf-8"><script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"></script></head><body><div id="tsbox" style="width:300px;height:65px"></div></body></html>';
 
 async function clickTurnstile(page) {
   for (const frame of page.frames()) {
@@ -317,13 +266,9 @@ async function clickTurnstile(page) {
     try {
       const el = await frame.frameElement();
       const box = await el.boundingBox();
-      if (!box || box.width < 200 || box.height < 40) continue;
-      const x = box.x + Math.min(18, box.width / 2);
-      const y = box.y + Math.min(32, box.height / 2);
-      await page.mouse.move(Math.max(0, box.x - 60), Math.max(0, box.y - 20), { steps: 8 });
-      await page.mouse.move(x, y, { steps: 10 });
-      await page.waitForTimeout(300);
-      await page.mouse.click(x, y);
+      if (!box || box.width < 150 || box.height < 30) continue;
+      await page.mouse.move(box.x + 5, box.y + 5);
+      await page.mouse.click(box.x + 18, box.y + 32);
       return true;
     } catch (_) {}
   }
@@ -331,85 +276,79 @@ async function clickTurnstile(page) {
 }
 
 async function turnstileToken() {
-  const timeoutMs = Math.max(10000, Number(process.env.UNDRESS_TURNSTILE_TIMEOUT_MS || 180000));
-  const firstClickMs = Math.max(3000, Number(process.env.UNDRESS_TURNSTILE_FIRST_CLICK_MS || 15000));
-  const clickEveryMs = Math.max(3000, Number(process.env.UNDRESS_TURNSTILE_CLICK_INTERVAL_MS || 10000));
-  const browserProxies = (process.env.UNDRESS_PROXIES || "").split(",").map((p) => p.trim()).filter(Boolean);
-  const browserProxy = process.env.UNDRESS_BROWSER_PROXY || browserProxies[0] || "";
-  console.log("[undress] DISPLAY=" + (process.env.DISPLAY || "(unset)") + " before browser launch");
-
-  const { browser, page } = await launchTurnstileBrowser(browserProxy);
-  const failedHosts = new Set();
-  const pageErrors = [];
-  page.on("requestfailed", (req) => {
-    try {
-      if (/brunhild\.challenges\.cloudflare\.com/.test(req.url())) {
-        failedHosts.add((req.failure() && req.failure().errorText) || "failed");
-      }
-    } catch (_) {}
-  });
-  page.on("pageerror", (err) => pageErrors.push(String((err && err.message) || err).slice(0, 160)));
-
+  const { chromium } = require("playwright");
+  const browserProxy = process.env.UNDRESS_BROWSER_PROXY || (process.env.UNDRESS_PROXIES || "").split(",").map((p) => p.trim()).filter(Boolean)[0] || "";
+  const wantsHeaded = process.env.UNDRESS_BROWSER_MODE === "headed";
+  let headless = !wantsHeaded;
+  if (wantsHeaded) {
+    await ensureDisplay();
+    headless = !(await xServerAvailable(process.env.DISPLAY));
+    if (headless) console.warn("[undress] X server tidak tersedia, fallback ke headless");
+  }
+  const launchOpts = { headless, args: browserArgs() };
+  if (headless) {
+    const wantsShell = process.env.UNDRESS_HEADLESS_SHELL !== "0";
+    if (!wantsShell) launchOpts.channel = "chromium";
+  }
+  if (browserProxy) launchOpts.proxy = { server: /^https?:\/\//.test(browserProxy) ? browserProxy : "http://" + browserProxy };
+  console.log("[undress] DISPLAY=" + (process.env.DISPLAY || "(unset)") + " headless=" + headless + " browser launch");
+  const browser = await chromium.launch(launchOpts);
   try {
-    const target = BASE + "/id/ai-clothes-remover?__undress_ts=" + Date.now();
-    await page.route(/https:\/\/razdevai\.com\/id\/ai-clothes-remover\?__undress_ts=\d+/, (route) =>
-      route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: TURNSTILE_HTML })
-    );
-    await page.goto(target, { timeout: 60000, waitUntil: "domcontentloaded" });
+    const contextOpts = { viewport: { width: 1280, height: 900 }, locale: "id-ID", timezoneId: "Asia/Jakarta", ignoreHTTPSErrors: true };
+    if (headless) contextOpts.userAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + browser.version() + " Safari/537.36";
+    const ctx = await browser.newContext(contextOpts);
+    const page = await ctx.newPage();
+    await page.addInitScript("Object.defineProperty(navigator,'webdriver',{get:()=>undefined})");
+    const useReal = process.env.UNDRESS_TURNSTILE_PAGE === "real";
+    const url = useReal ? BASE + "/id/ai-clothes-remover" : BASE + "/id/ai-clothes-remover?__undress_ts=" + Date.now();
+    if (!useReal) {
+      await page.route(new RegExp("https://razdevai\\.com/id/ai-clothes-remover\\?__undress_ts=\\d+"), (route) =>
+        route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: TURNSTILE_HTML })
+      );
+    } else if (process.env.UNDRESS_TURNSTILE_LIGHTWEIGHT !== "0") {
+      await page.route("**/*", (route) => {
+        const type = route.request().resourceType();
+        const host = (() => { try { return new URL(route.request().url()).hostname; } catch (_) { return ""; } })();
+        const isTurnstile = /cloudflare\.com$/.test(host);
+        if (!isTurnstile && ["image", "media", "font", "stylesheet"].includes(type)) return route.abort();
+        return route.continue();
+      });
+    }
+    await page.goto(url, { timeout: 60000, waitUntil: "domcontentloaded" });
+    if (useReal) {
+      await page.getByRole("button", { name: "Lanjutkan" }).first().click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      await page.getByRole("button", { name: "Masuk" }).first().click({ timeout: 5000 }).catch(() => {});
+    }
     await page.waitForFunction("typeof window.turnstile !== 'undefined'", null, { timeout: 30000 });
-    await page.evaluate((sitekey) => {
+    await page.evaluate((sk) => {
+      let box = document.getElementById("tsbox");
+      if (!box) { box = document.createElement("div"); box.id = "tsbox"; document.body.appendChild(box); }
       window.__tok = null;
       window.__err = null;
-      try {
-        window.turnstile.render("#tsbox", {
-          sitekey,
-          theme: "light",
-          callback: (token) => { window.__tok = token; },
-          "error-callback": (err) => { window.__err = String(err); },
-          "expired-callback": () => { window.__tok = null; },
-        });
-      } catch (err) {
-        window.__err = "render: " + ((err && err.message) || err);
-      }
+      window.turnstile.render("#tsbox", {
+        sitekey: sk,
+        theme: "light",
+        callback: (t) => { window.__tok = t; },
+        "error-callback": (e) => { window.__err = String(e); },
+      });
     }, SITEKEY);
-
+    const timeoutMs = Number(process.env.UNDRESS_TURNSTILE_TIMEOUT_MS || 180000);
+    const clickAt = Number(process.env.UNDRESS_TURNSTILE_FIRST_CLICK_MS || 0);
     const started = Date.now();
-    let lastClick = 0;
-    let errorSince = 0;
-    let lastLog = 0;
+    let clicked = false;
     while (Date.now() - started < timeoutMs) {
+      await sleep(1000);
       const state = await page.evaluate(() => ({ tok: window.__tok || null, err: window.__err || null }));
       if (state.tok) return state.tok;
       const elapsed = Date.now() - started;
-      if (state.err) {
-        if (!errorSince) errorSince = Date.now();
-        if (Date.now() - errorSince > 12000) throw new Error("Turnstile error: " + state.err);
-      } else {
-        errorSince = 0;
+      if (state.err) throw new Error("Turnstile gagal: " + state.err);
+      if (clickAt > 0 && !clicked && elapsed >= clickAt) {
+        clicked = await clickTurnstile(page);
+        if (clicked) console.log("[undress] turnstile clicked at " + Math.round(elapsed / 1000) + "s");
       }
-      if (elapsed >= firstClickMs && elapsed - lastClick >= clickEveryMs) {
-        lastClick = elapsed;
-        const clicked = await clickTurnstile(page);
-        if (clicked && elapsed - lastLog > 20000) {
-          lastLog = elapsed;
-          console.log("[undress] turnstile click", Math.round(elapsed / 1000) + "s");
-        }
-      }
-      await sleep(1000);
     }
-    const state = await page.evaluate(() => ({ err: window.__err || null })).catch(() => ({}));
-    const details = [
-      state && state.err ? "err=" + state.err : null,
-      failedHosts.size ? "brunhild=" + [...failedHosts].join(",") : null,
-      pageErrors.length ? "pageerror=" + pageErrors[0] : null,
-    ].filter(Boolean).join("; ");
-    throw new Error("Turnstile timeout" + (details ? " (" + details + ")" : ""));
-  } catch (err) {
-    const message = String((err && err.message) || err);
-    if (/Target crashed|crashed|out of memory|OOM|SIGKILL|SIGSEGV/i.test(message) && !/RAM/i.test(message)) {
-      throw new Error(message + " — Chromium crash/OOM; naikkan RAM instance Koyeb (minimal 512MB) atau pakai CAPSOLVER_KEY.");
-    }
-    throw err;
+    throw new Error("Turnstile timeout: cuti. Set CAPSOLVER_KEY atau UNDRESS_COOKIE.");
   } finally {
     await closeBrowserSafely(browser);
   }
@@ -666,6 +605,18 @@ function registerUndressRoutes(app) { console.log("[undress] DISPLAY=" + (proces
     if (!checkPushAuth(req, res)) return;
     ingestInbox();
     return res.json({ ok: true, pool: loadAccounts().length, max: ACCOUNT_POOL_MAX, waitingMs: SUPPLY_WAIT_MS });
+  });
+
+  app.post("/undress/session", (req, res) => {
+    if (!checkPushAuth(req, res)) return;
+    const body = req.body || {};
+    const cookie = typeof body.cookie === "string" ? body.cookie : (typeof req.get("x-session-cookie") === "string" ? req.get("x-session-cookie") : "");
+    if (!cookie || !cookie.includes("session_token")) {
+      return res.status(400).json({ error: "Field 'cookie' berisi header Cookie berisi session_token wajib diisi." });
+    }
+    saveCookie(cookie);
+    console.log("[undress] session cookie di-set manual");
+    return res.json({ ok: true, sessionSet: true });
   });
 
   const purgeJob = (id) => {
