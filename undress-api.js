@@ -205,6 +205,7 @@ function getChromium() {
 }
 
 async function ensureDisplay() {
+  if (process.env.UNDRESS_NO_XVFB === "1") return;
   const display = process.env.DISPLAY || ":99";
   process.env.DISPLAY = process.env.DISPLAY || display;
   if (!/^:\d+/.test(display)) return;
@@ -225,6 +226,21 @@ function stopXvfb() {
   if (!xvfbProc) return;
   try { xvfbProc.kill("SIGTERM"); } catch (_) {}
   xvfbProc = null;
+}
+
+function buildBrowserAttempts() {
+  const attempts = [];
+  if (process.env.UNDRESS_BROWSER_MODE === "headless") {
+    attempts.push({ name: "headless-shell", headless: true, args: [] });
+    attempts.push({ name: "headless", headless: true, channel: "chromium" });
+    return attempts;
+  }
+  attempts.push({ name: "headed", headless: false });
+  if (process.env.UNDRESS_BROWSER_HEADLESS !== "0") {
+    attempts.push({ name: "headless-shell", headless: true });
+    attempts.push({ name: "headless", headless: true, channel: "chromium" });
+  }
+  return attempts;
 }
 
 async function closeBrowserSafely(browser) {
@@ -261,21 +277,14 @@ async function launchTurnstileBrowser(proxy) {
   ];
   // Never use --single-process: Chromium's V8 CodeRange reservation fails in that mode
   // inside small containers ("V8 process OOM (Failed to reserve virtual memory for CodeRange)").
-  const attempts = [];
-  if (process.env.UNDRESS_BROWSER_MODE !== "headless") {
-    attempts.push({ name: "headed", headless: false, args: baseArgs });
-  }
-  if (process.env.UNDRESS_BROWSER_HEADLESS !== "0") {
-    attempts.push({ name: "headless", headless: true, channel: "chromium", args: baseArgs });
-    attempts.push({ name: "headless-shell", headless: true, args: baseArgs });
-  }
-  if (!attempts.length) attempts.push({ name: "headed", headless: false, args: baseArgs });
+  const attempts = buildBrowserAttempts();
   const errors = [];
   for (const attempt of attempts) {
     let browser = null;
     try {
       if (!attempt.headless) await ensureDisplay();
-      const launchOpts = { headless: attempt.headless, args: attempt.args };
+      const args = attempt.args && attempt.args.length ? attempt.args : baseArgs;
+      const launchOpts = { headless: attempt.headless, args };
       if (attempt.channel) launchOpts.channel = attempt.channel;
       if (proxy) launchOpts.proxy = { server: /^https?:\/\//.test(proxy) ? proxy : "http://" + proxy };
       browser = await chromium.launch(launchOpts);
@@ -299,7 +308,7 @@ async function launchTurnstileBrowser(proxy) {
     }
   }
   const detail = errors.join("; ");
-  throw new Error("Browser gagal start (" + detail + ") — biasanya RAM instance Koyeb terlalu kecil; coba minimal 512MB–1GB atau set CAPSOLVER_KEY.");
+  throw new Error("Browser gagal start (" + detail + ") — set CAPSOLVER_KEY sebagai fallback, atau tambah RAM/disk instance.");
 }
 
 async function clickTurnstile(page) {
