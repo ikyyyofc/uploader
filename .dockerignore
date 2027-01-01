@@ -15,3 +15,6 @@ undress-inbox/
 undress-output/
 supplier-outbox/
 *.log
+
+nudeai-session.json
+nudeai-session.json.tmp

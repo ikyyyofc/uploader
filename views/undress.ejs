@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Undress API — Razdevai Clothes Remover</title>
+  <title>Undress API — NudeAI</title>
   <style>
     :root { --bg:#030712; --card:rgba(17,24,39,.55); --border:rgba(255,255,255,.08); --text:#f3f4f6; --muted:#9ca3af; --accent:#e87d2f; --err:#ef4444; --ok:#10b981; }
     * { box-sizing: border-box; }
@@ -14,7 +14,7 @@
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 22px; backdrop-filter: blur(10px); }
     .row { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 16px; }
     label { display: block; font-size: .8rem; color: var(--muted); margin-bottom: 6px; }
-    input[type=url], input[type=file], select { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: #0b1220; color: var(--text); font: inherit; }
+    input[type=url], input[type=file], select, input[type=text], textarea { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: #0b1220; color: var(--text); font: inherit; }
     .field { flex: 1 1 200px; }
     button { margin-top: 18px; width: 100%; padding: 13px; border: 0; border-radius: 12px; background: var(--accent); color: #1a0f04; font-weight: 700; font-size: 1rem; cursor: pointer; }
     button:disabled { opacity: .55; cursor: not-allowed; }
@@ -31,7 +31,7 @@
 <body>
 <main>
   <h1>Undress API</h1>
-  <p class="lead">Landing page untuk endpoint <code>POST /undress</code>. Unggah gambar atau tempel URL.</p>
+  <p class="lead">Landing page untuk endpoint <code>POST /undress</code> (NudeAI preset <code>i2i_undress</code>). Unggah gambar atau tempel URL.</p>
 
   <div class="card">
     <form id="f">
@@ -45,16 +45,12 @@
           <input id="file" name="image" type="file" accept="image/*" />
         </div>
         <div class="field">
-          <label for="breastSize">breastSize</label>
-          <select id="breastSize" name="breastSize">
-            <option value="auto">auto</option><option value="small">small</option><option value="medium">medium</option><option value="huge">huge</option><option value="giant">giant</option>
-          </select>
+          <label for="preset">preset</label>
+          <input id="preset" name="preset" type="text" value="i2i_undress" placeholder="i2i_undress" />
         </div>
         <div class="field">
-          <label for="bodyFrame">bodyFrame</label>
-          <select id="bodyFrame" name="bodyFrame">
-            <option value="auto">auto</option><option value="slim">slim</option><option value="curvy">curvy</option>
-          </select>
+          <label for="prompt">prompt (opsional)</label>
+          <input id="prompt" name="prompt" type="text" placeholder="Kosongkan untuk prompt default preset" />
         </div>
       </div>
       <button id="go" type="submit">Proses</button>
@@ -67,10 +63,11 @@
   </div>
 
   <div class="api">
-    <div><code>GET /undress/health</code> — status sesi</div>
-    <div><code>POST /undress</code> — buat job &middot; body JSON <code>{ image, breastSize, bodyFrame, wait }</code> atau multipart file <code>image</code></div>
+    <div><code>GET /undress/health</code> — cek token & saldo NudeAI</div>
+    <div><code>POST /undress</code> — buat job &middot; body JSON <code>{ image, preset?, prompt?, wait }</code> atau multipart file <code>image</code></div>
     <div><code>GET /undress/:id</code> — status job</div>
     <div><code>GET /undress/:id/result</code> — unduh hasil</div>
+    <div><code>POST /undress/session</code> — set auth token NudeAI (<code>{ token }</code>)</div>
   </div>
 </main>
 
@@ -96,8 +93,9 @@
       if (file) {
         const fd = new FormData();
         fd.append('image', file);
-        fd.append('breastSize', document.getElementById('breastSize').value);
-        fd.append('bodyFrame', document.getElementById('bodyFrame').value);
+        fd.append('preset', document.getElementById('preset').value);
+        const promptVal = document.getElementById('prompt').value.trim();
+        if (promptVal) fd.append('prompt', promptVal);
         res = await fetch('/undress', { method: 'POST', body: fd });
       } else {
         res = await fetch('/undress', {
@@ -105,8 +103,8 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             image: url,
-            breastSize: document.getElementById('breastSize').value,
-            bodyFrame: document.getElementById('bodyFrame').value,
+            preset: document.getElementById('preset').value,
+            prompt: document.getElementById('prompt').value.trim(),
           }),
         });
       }

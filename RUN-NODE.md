@@ -1,26 +1,31 @@
 # Run langsung dengan Node.js (tanpa Docker)
 
-Instalasi sekali:
+Provider default sekarang **NudeAI** (`UNDRESS_PROVIDER=nudeai`). Untuk NudeAI tidak perlu browser/Playwright/Turnstile.
+
+Instalasi:
 ```bash
 npm ci --omit=dev
-npx playwright install --with-deps chromium
-```
-
-Jalankan:
-```bash
 node server.js
 ```
 
-## Env yang berguna
-- `CAPSOLVER_KEY`: bypass browser Turnstile (paling hemat RAM, direkomendasikan untuk instance kecil).
-- `UNDRESS_BROWSER_MODE=headless`: langsung headless-shell (paling hemat RAM tanpa Xvfb).
-- `UNDRESS_BROWSER_HEADLESS=0`: hanya headed + Xvfb.
-- `UNDRESS_NO_XVFB=1`: jangan nyalakan Xvfb sama sekali (pakai headless saja).
-- `UNDRESS_PROXIES` / `UNDRESS_BROWSER_PROXY`: proxy untuk login/turnstile.
-- `UNDRESS_COOKIE`: session cookie yang sudah ada (opsional).
+## NudeAI
+- `NUDEAI_TOKEN`: JWT `_auth_token` dari akun NudeAI yang punya saldo. Bisa diisi lewat env atau `POST /undress/session`.
+- `NUDEAI_AUTO_SIGNUP=1`: kalau token belum ada, buat akun email baru otomatis (umumnya saldo 0 kecuali dapat trial dari NudeAI).
+- `NUDEAI_FRESH_ACCOUNT=1`: buat akun baru tiap job.
+- `NUDEAI_COUNTRY=ID`: country_code di request create_task.
 
-## RAM 1GB
-Tanpa CAPSOLVER, headed browser + Xvfb butuh ~300-500MB saat aktif. Kalau sering OOM:
-1. Set `CAPSOLVER_KEY` (paling aman).
-2. Atau `UNDRESS_BROWSER_MODE=headless` (headless-shell, tanpa Xvfb).
-3. Disk: Playwright chromium ~400MB; cukup 3GB.
+Endpoint:
+- `GET /undress/health` -> status token, email, saldo.
+- `POST /undress` -> `{ image | imageUrl, preset?, prompt?, wait? }` atau multipart `image`.
+- `GET /undress/:id`, `GET /undress/:id/result`.
+- `POST /undress/session` -> `{ token }` atau `{ cookie: "_auth_token=..." }`.
+
+Contoh ambil cookie: login di browser, DevTools -> Application -> Cookies -> `https://nudeai.fun` -> copy value `_auth_token`. Lalu:
+```bash
+curl -X POST http://localhost:3000/undress/session \
+  -H 'content-type: application/json' -H 'x-push-token: SECRET' \
+  -d '{"token":"eyJ..."}'
+```
+
+## Fallback Razdevai
+Set `UNDRESS_PROVIDER=razdevai` untuk memakai modul lama (butuh Xvfb/Playwright dan Turnstile).
