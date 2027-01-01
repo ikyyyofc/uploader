@@ -27,6 +27,7 @@ const net = require("net");
 const tls = require("tls");
 const multer = require("multer");
 const { spawn } = require("child_process");
+require("dns").setDefaultResultOrder("ipv4first");
 
 const BASE = "https://razdevai.com";
 const SITEKEY = "0x4AAAAAAD32QrSWn8DKfQLy";
@@ -278,9 +279,9 @@ async function clickTurnstile(page) {
 async function turnstileToken() {
   const { chromium } = require("playwright");
   const browserProxy = process.env.UNDRESS_BROWSER_PROXY || (process.env.UNDRESS_PROXIES || "").split(",").map((p) => p.trim()).filter(Boolean)[0] || "";
-  const wantsHeaded = process.env.UNDRESS_BROWSER_MODE === "headed";
-  let headless = !wantsHeaded;
-  if (wantsHeaded) {
+  const wantsHeadless = process.env.UNDRESS_BROWSER_MODE === "headless";
+  let headless = wantsHeadless;
+  if (!wantsHeadless) {
     await ensureDisplay();
     headless = !(await xServerAvailable(process.env.DISPLAY));
     if (headless) console.warn("[undress] X server tidak tersedia, fallback ke headless");
@@ -299,13 +300,13 @@ async function turnstileToken() {
     const ctx = await browser.newContext(contextOpts);
     const page = await ctx.newPage();
     await page.addInitScript("Object.defineProperty(navigator,'webdriver',{get:()=>undefined})");
-    const useReal = process.env.UNDRESS_TURNSTILE_PAGE === "real";
-    const url = useReal ? BASE + "/id/ai-clothes-remover" : BASE + "/id/ai-clothes-remover?__undress_ts=" + Date.now();
-    if (!useReal) {
+    const useSynthetic = process.env.UNDRESS_TURNSTILE_PAGE === "synthetic";
+    const url = useSynthetic ? BASE + "/id/ai-clothes-remover?__undress_ts=" + Date.now() : BASE + "/id/ai-clothes-remover";
+    if (useSynthetic) {
       await page.route(new RegExp("https://razdevai\\.com/id/ai-clothes-remover\\?__undress_ts=\\d+"), (route) =>
         route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: TURNSTILE_HTML })
       );
-    } else if (process.env.UNDRESS_TURNSTILE_LIGHTWEIGHT !== "0") {
+    } else if (process.env.UNDRESS_TURNSTILE_LIGHTWEIGHT === "1") {
       await page.route("**/*", (route) => {
         const type = route.request().resourceType();
         const host = (() => { try { return new URL(route.request().url()).hostname; } catch (_) { return ""; } })();
@@ -315,7 +316,7 @@ async function turnstileToken() {
       });
     }
     await page.goto(url, { timeout: 60000, waitUntil: "domcontentloaded" });
-    if (useReal) {
+    if (!useSynthetic) {
       await page.getByRole("button", { name: "Lanjutkan" }).first().click({ timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(400);
       await page.getByRole("button", { name: "Masuk" }).first().click({ timeout: 5000 }).catch(() => {});
@@ -348,7 +349,7 @@ async function turnstileToken() {
         if (clicked) console.log("[undress] turnstile clicked at " + Math.round(elapsed / 1000) + "s");
       }
     }
-    throw new Error("Turnstile timeout: cuti. Set CAPSOLVER_KEY atau UNDRESS_COOKIE.");
+    throw new Error("Turnstile timeout: Cloudflare tidak memberi token. Cek koneksi IPv6 ke brunhild.challenges.cloudflare.com, atau set CAPSOLVER_KEY / UNDRESS_COOKIE.");
   } finally {
     await closeBrowserSafely(browser);
   }
